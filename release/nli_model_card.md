@@ -31,12 +31,19 @@ epoch chosen on dev.
 
 ## Results (Citation-Integrity test set, 606 citations, evidence from the CiteAudit reranker)
 
-| System | Accuracy | Macro-F1 |
-|---|---|---|
-| Sarol et al. 2024 (MultiVerS, BM25 + MonoT5 evidence), our reproduction | 0.584 | 0.524 |
-| This model, mean of 3 training seeds | 0.668 ± 0.015 | 0.556 ± 0.015 |
+| System | Accuracy | Macro-F1 | NOT_ACCURATE F1 |
+|---|---|---|---|
+| Sarol et al. 2024 (MultiVerS, BM25 + MonoT5 evidence), our reproduction | 0.584 | 0.524 | 0.426 |
+| **This checkpoint** (seed 1 of 3, chosen on dev by a rule fixed before testing) | **0.662** | **0.546** | **0.394** |
+| Same recipe, 3 seeds averaged (3x the inference cost) | 0.691 | 0.577 | 0.442 |
+| This classifier combined with Claude Opus 5.5 by a model learned on train (not in this repo; needs a paid API) | 0.711 | 0.671 | 0.530 |
 
-CHECKPOINT_NOTE The test score of this exact checkpoint is in `test_metrics.json`.
+This checkpoint is +7.8 accuracy points over the reproduced paper system (McNemar p = 0.002). Its
+macro-F1 gain is not significant, and on NOT_ACCURATE it is below the paper. Across training seeds,
+test macro-F1 varies by about ±0.02; this seed tied the best on dev and was the weakest of the three
+on test. Details: [`results/release_v1.md`](https://github.com/SapnilPatel/CiteAudit/blob/main/results/release_v1.md)
+and the [final report](https://github.com/SapnilPatel/CiteAudit/blob/main/report/final_report.pdf).
+The test score of this exact checkpoint is also in `test_metrics.json`.
 
 ## Use
 
@@ -59,6 +66,7 @@ Or use the whole pipeline: `pip install git+https://github.com/SapnilPatel/CiteA
 ## Limitations
 
 The model was trained on 2141 citations from biomedical papers, so it may not transfer to other
-fields. About a third of its decisions are wrong. Use it to flag citations for a human to check,
+fields. About a third of its decisions are wrong, and it misses more than half of the citations
+that misrepresent their source. Use it to flag citations for a human to check,
 not as a verdict. It reads at most 512 tokens of evidence (about 12 sentences). It sees only the
 citing sentence, not the paragraph around it.

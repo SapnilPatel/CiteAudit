@@ -24,7 +24,7 @@ half of [CiteAudit](https://github.com/SapnilPatel/CiteAudit). Its top 20 senten
 - **Training:** fine-tuned from BiomedBERT on the Citation-Integrity training split (Sarol et al.,
   2024) with a listwise loss over each gold sentence and BM25-sampled negatives.
 
-## Results (Citation-Integrity test set, 20 articles, 606 citations with evidence)
+## Results (Citation-Integrity test set, 20 articles, 606 citations, 1,215 gold evidence sentences)
 
 | Retrieval | Recall@10 | Recall@20 | MRR |
 |---|---|---|---|
