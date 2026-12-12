@@ -46,11 +46,12 @@ is kept as the three citation labels. On the 606 held-out test citations the cla
 $p=8\times10^{-5}$). We then report eight further interventions, an evidence oracle and a label
 audit, which together show that (i) retrieval is no longer the bottleneck, (ii) every additional
 idea converges on the same cross-validated macro-F1 of 0.57, and (iii) a sizeable share of the
-remaining errors reflects label ambiguity. Against large language models prompted with the
-annotation guidelines (GPT-4 as reported by the paper, and gpt-oss-20b, a 27B reasoning model and a
-27B medical model run by us), our 435M-parameter classifier is more accurate and halves false alarms,
-while the best LLM catches more misrepresentations; averaging the two model families gives the best
-system (0.726 accuracy). Detecting subtle misrepresentation, especially
+remaining errors reflects label ambiguity. We also compare against large language models prompted with the annotation
+guidelines: the frontier model Claude Opus 5.5, gpt-oss-20b, a 27B reasoning model and a 27B medical
+model. Opus 5.5 matches our 435M-parameter classifier on accuracy (0.686) but has lower macro-F1
+(0.511): it rarely flags a citation, catching only 30\% of inaccurate ones, and it refused 11\% of
+test citations on biological-safety grounds. Every LLM errs in a different direction from our
+classifier, and averaging the two families gives the best systems (up to 0.726 accuracy). Detecting subtle misrepresentation, especially
 oversimplification, remains open. All code, data processing, predictions and both models are
 released.
 \end{abstract}
@@ -219,7 +220,8 @@ few seconds per citation (App.~\ref{app:examples}).
 gives paired predictions for significance tests; (3) our best pre-midterm system, an ensemble of
 MultiVerS and a fine-tuned BiomedBERT classifier; (4) open LLMs (Qwen2.5-7B-Instruct zero-shot and
 Qwen2.5-3B fine-tuned with QLoRA \citep{qwen2024qwen25,dettmers2023qlora}); and (5) \textbf{large
-LLM baselines}: GPT-4 as reported by \citet{sarol2024citation}, and, from our team's LLM track,
+LLM baselines}: the frontier model Claude Opus 5.5 \citep{anthropic2026opus}, run by us for this report;
+GPT-4 as reported by \citet{sarol2024citation}; and, from our team's LLM track,
 \texttt{gpt-oss-20b} \citep{openai2025gptoss}, a 27B Qwen reasoning model (thinking mode) and the
 27B medical model MedGemma, each prompted with eight training examples and a prompt that spells out
 the annotation guidelines with one example per error type, plus a \texttt{gpt-oss-20b} agent that
@@ -432,6 +434,8 @@ interventions land at or below CV macro-F1 0.57.
 \toprule
 System (test, 606 citations) & Evidence & Acc. & Macro-F1 & F1$_{\textsc{na}}$ & Recall$_{\textsc{na}}$ & \AC{} flagged & AUC \\
 \midrule
+\textbf{Claude Opus 5.5}, guideline prompt (frontier) & our top-20 & \textbf{0.686} & 0.511 & 0.359 & 0.30 & \textbf{8\%} & \textbf{0.764} \\
+\quad + dev-fixed rule: \textsc{Irrelevant} if its score $\ge$ 15 & our top-20 & \textbf{0.701} & 0.599 & 0.329 & 0.25 & 9\% & -- \\
 GPT-4, paper's prompt (as reported by the paper) & MonoT5 top-5 & 0.65 & 0.45 & 0.09 & -- & -- & -- \\
 \texttt{gpt-oss-20b}, paper's prompt & MonoT5 top-5 & 0.625 & 0.548 & 0.48 & -- & -- & -- \\
 \texttt{gpt-oss-20b}, guideline prompt & MonoT5 top-20 & 0.637 & 0.574 & 0.545 & \textbf{0.74} & 38\% & 0.725 \\
@@ -444,25 +448,48 @@ Our NLI classifier, 435M (3 seeds) & our top-20 & 0.680 & 0.575 & 0.439 & 0.40 &
 \midrule
 \textbf{Average: gpt-oss + Qwen 27B + our NLI + MultiVerS} & mixed & \textbf{0.726} & \textbf{0.616} & \textbf{0.548} & -- & -- & \textbf{0.790} \\
 gpt-oss + our NLI, weights fitted on train & mixed & 0.677 & 0.601 & -- & -- & -- & 0.763 \\
+Opus 5.5 + our NLI, equal weights fixed in advance & our top-20 & 0.719 & 0.589 & 0.422 & 0.34 & 7\% & 0.770 \\
 \bottomrule
 \end{tabular}}
-\caption{Large-LLM baselines, run by our team's LLM track (except GPT-4, reported by the paper), on
-the same 606 test citations. LLMs are not fine-tuned; they see eight training examples. AUC: \NA{}
+\caption{Large-LLM baselines on the same 606 test citations: Claude Opus 5.5 run by us, GPT-4
+reported by the paper, the rest run by our team's LLM track. LLMs are not fine-tuned; they see the
+annotation guidelines and eight examples. Opus 5.5 refused 64 test citations (11\%) on biological-safety
+grounds; these were answered by its server-side fallback, Claude Opus 5. AUC: \NA{}
 vs.\ \AC{} ranking. ``\AC{} flagged'': share of accurate citations labelled otherwise. Dashes: not
 computed.}
 \label{tab:llm}
 \end{table*}
 
-Table~\ref{tab:llm} compares the classifier with large LLMs. Three findings stand out.
+Table~\ref{tab:llm} compares the classifier with large LLMs.
+
+\paragraph{Frontier model.} We ran Claude Opus 5.5 with the team's guideline prompt, verbatim and fixed
+before the run, on exactly the evidence our classifier reads (adaptive thinking at medium effort, JSON
+output enforced by schema, Message Batches API; total cost about \$7 for dev and test). Nothing was
+tuned on test. Its accuracy equals our classifier's (0.686 vs.\ 0.680; 86 vs.\ 82 citations right
+only for one of them, McNemar $p=0.82$) and is 10.2 points above the reproduced paper system
+($p=7\times10^{-5}$), but its macro-F1 is lower (0.511 vs.\ 0.575; $-0.064$, CI $-0.132$ to $+0.006$).
+Its errors are the opposite of gpt-oss's: it is the most \emph{conservative} system we tested, flagging
+only 8\% of accurate citations but catching only 30\% of inaccurate ones, 29\% of \textsc{Etiquette} and
+22\% of irrelevant citations. It does rank citations best of any single model (AUC 0.764 vs.\ 0.716 for
+ours), so the problem is where it draws the line, not what it understands: the team's dev-fixed rule
+for \textsc{Irrelevant} lifts it to 0.701 / 0.599, above our classifier on both metrics, though this
+rule is a secondary analysis. On \textsc{Oversimplify} it is no better than anything else (15\%).
+Finally, a practical finding: Opus 5.5 \textbf{refused 11\% of citations} (64 test, 68 dev), all in its
+biological-safety category, because the cited papers discuss viruses and pathogens. A citation checker
+built on it would need a fallback; ours ran these through Claude Opus 5 (the server-side fallback),
+and its results on the 542 citations it did answer are the same (0.699 / 0.522).
+
+\paragraph{All LLMs.} Three findings stand out across Table~\ref{tab:llm}.
 (1) \textbf{The prompt matters more than model size.} The paper's GPT-4 run reached only 0.09 \NA{}
 F1; a 20B open model with a prompt that spells out the annotation guidelines reaches 0.545, the best
 single-system \NA{} F1 we have, significantly above MultiVerS (+0.114, 95\% CI +0.028 to +0.206).
 A domain-specific medical model is the weakest, and an agent that gathers its own evidence ties the
 fixed top 20.
-(2) \textbf{LLMs and the NLI classifier fail in opposite directions.} \texttt{gpt-oss-20b} catches
+(2) \textbf{Each LLM fails in its own direction, and differently from our classifier.} \texttt{gpt-oss-20b} catches
 74\% of inaccurate citations but flags 38\% of accurate ones (136 of 386); our classifier flags 17\%
-but catches 40\%. Neither dominates: the classifier is more accurate (0.680 vs.\ 0.642) and runs on
-a laptop, the LLM is the better detector of misrepresentation. On \textsc{Oversimplify}, the LLM is
+but catches 40\%; Opus 5.5 flags 8\% and catches 30\%. None dominates: the classifier matches the frontier model's accuracy at a
+thousandth of the size and runs on a laptop, gpt-oss is the better detector of misrepresentation, and
+Opus 5.5 raises the fewest false alarms. On \textsc{Oversimplify}, the LLM is
 also near chance with retrieved evidence (AUC 0.54--0.58) and reaches 0.73 only when shown the gold
 sentences alone, so this failure is shared by both families.
 (3) \textbf{Combining families is the best system.} An equal-weight average of four models that fail
@@ -470,7 +497,10 @@ differently (gpt-oss, Qwen 27B, our NLI classifier, MultiVerS), with the members
 the test run, reaches 0.726 accuracy and 0.790 AUC, above our classifier on \NA{} F1 (+0.099, CI
 +0.017 to +0.189) and AUC (+0.070). Fitting the weights by cross-validation on train adds nothing
 over plain averaging (macro-F1 $-0.003$). The members were chosen after their individual test
-scores were known, so we report this as a promising direction rather than our headline result.
+scores were known, so we report this as a promising direction rather than our headline result. The
+Opus 5.5 combination was fixed before its run (equal weights, no tuning): it reaches 0.719 accuracy,
++3.9 points over our classifier (58 vs.\ 34 citations, McNemar $p=0.016$), with the same macro-F1
+(+0.015, CI $-0.033$ to $+0.063$).
 
 \subsection{Seed variance and the released model}
 \label{sec:release}
@@ -555,8 +585,10 @@ claimed gains in this setting, so single-seed comparisons on this benchmark are 
 (3) \textbf{Subtle misrepresentation is still open.} \NA{} F1 is 0.39--0.44, no better than the
 paper's 0.43. Our tool is wrong about one time in three: it is a triage aid that points a person to
 the right passage, not a verdict.
-(4) \textbf{Large LLMs are a complement, not a replacement.} A well-prompted 20B LLM catches more
-misrepresentations but raises twice the false alarms; averaging it with our classifier beats both.
+(4) \textbf{Large LLMs are a complement, not a replacement.} A frontier model prompted with the
+annotation guidelines is no more accurate than our 435M classifier and has lower macro-F1; each LLM
+draws the line between accurate and inaccurate in a different place, and averaging it with our
+classifier beats both.
 
 \paragraph{Next steps.}
 \begin{itemize}\itemsep0pt
@@ -566,9 +598,9 @@ misrepresentations but raises twice the false alarms; averaging it with our clas
 \item \textbf{Decompose the decision}: separate heads for relevance (is this the right paper?),
   attribution (does the paper report this itself or cite others? which targets \textsc{Etiquette}),
   and faithfulness (is the claim stated at the right strength?), trained with masked losses.
-\item \textbf{Frontier closed models}: run GPT-5-class, Claude and Gemini models with the
-  guideline prompt on the same evidence, to measure how far beyond 20--27B open models the trend
-  continues, and whether they fix the false-alarm problem.
+\item \textbf{Calibrate the LLMs instead of trusting their labels}: Opus 5.5 ranks citations best
+  (AUC 0.764) but labels too few as inaccurate; thresholds on its scores chosen by cross-validation
+  on train, and other frontier families (GPT, Gemini), are the next measurements.
 \item \textbf{Validate the cross-family ensemble properly}: choose members on train CV only (the
   LLM predictions on train now exist) and report on test once.
 \item \textbf{Target oversimplification}: contrastive training pairs built from the paper's own
@@ -586,14 +618,15 @@ of correct citations? That last question needs a user study, not a benchmark.
 \label{sec:feedback}
 \paragraph{Instructor feedback on the final presentation: ``Add a more frontier LLM baseline.''}
 The presentation compared our classifier only with small open LLMs (Qwen2.5 3B and 7B) and mentioned
-the paper's GPT-4 result in passing. In this report we added a dedicated comparison with large LLMs
-(\S\ref{sec:llm}, Table~\ref{tab:llm}): GPT-4 as reported by the paper, \texttt{gpt-oss-20b} with two
-prompts and two evidence sources, a \texttt{gpt-oss-20b} agent that searches the full paper, a 27B
-reasoning model and a 27B medical model, all on the same 606 test citations, with paired significance
-tests, per-class recall and false-alarm rates. This changed our conclusions in two ways: the
-well-prompted LLM is the strongest single detector of misrepresentation, and the best overall system
-combines both families. We also added it to our takeaways and future work. A closed frontier model
-(GPT-5, Claude, Gemini) was not run within the course budget and is listed as the first next step.
+the paper's GPT-4 result in passing. For this report we \textbf{ran a current frontier model, Claude Opus
+5.5}, on all 316 dev and 606 test citations, with the team's guideline prompt fixed in advance and the
+same evidence our classifier reads, and added it to a dedicated LLM comparison (\S\ref{sec:llm},
+Table~\ref{tab:llm}) alongside GPT-4 (reported by the paper), gpt-oss-20b with two prompts and two
+evidence sources, a gpt-oss-20b agent, a 27B reasoning model and a 27B medical model, with paired
+significance tests, per-class recall and false-alarm rates. The result sharpened our conclusions:
+the frontier model ties our classifier on accuracy and trails it on macro-F1, refuses 11\% of
+biomedical citations, and errs in the opposite direction to the open LLMs; combining it with our
+classifier gives a significant accuracy gain. We added this to the abstract, takeaways and future work.
 
 \paragraph{Midterm feedback.} At the midterm, our improved retrieval had not improved
 classification. We diagnosed why (\S\ref{sec:diag}), replaced the classifier, and made the reasons
@@ -681,6 +714,19 @@ Giving the BiomedBERT classifier the whole citing paragraph instead of the sente
 (CV macro-F1 0.428 $\to$ 0.378). Training on the nine fine labels instead of three did not help (test
 macro-F1 0.487 against 0.489). Class-bias tuning on CV raised the final model's test macro-F1 from 0.575
 to 0.580 but lowered the biomedical model's from 0.580 to 0.570, so the release does not use it.
+
+\section{Frontier-Model Run Details}
+Model \texttt{claude-opus-5-5}, adaptive thinking at effort \texttt{medium}, the team's guideline prompt
+(\texttt{IMPROVED\_INSTRUCTIONS} in \texttt{sliuliu/citation-integrity}, verbatim) as a cached system
+prompt, the citing sentence with its markers and our reranker's top 20 sentences as the user turn, and
+a JSON schema enforcing the label, error type and three 0--100 scores. Submitted through the Message
+Batches API; 68 dev and 64 test requests ended with \texttt{stop\_reason = refusal}, category
+\texttt{bio}, and were re-sent once with server-side fallback, which routed 65 and 55 of them to
+\texttt{claude-opus-5} (the rest were answered by Opus 5.5 on the second attempt). About 3.8M input
+tokens (2.4M served from cache) and 0.18M output tokens; cost about \$5.2 for the batches and \$1.5
+for the retries. Code: \texttt{scripts/llm\_frontier.py}, \texttt{scripts/eval\_frontier.py};
+predictions and the full report: \texttt{results/classification/frontier/}. On dev the model scores
+0.703 accuracy and 0.522 macro-F1 (ours: 0.693 / 0.600).
 
 \section{Release Selection (all seeds)}
 \begin{center}\small

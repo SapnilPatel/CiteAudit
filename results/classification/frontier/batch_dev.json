@@ -1,0 +1,14 @@
+{
+ "batch_id": "msgbatch_019f3ADhPLLH3JES2WxpkwZH",
+ "model": "claude-opus-5-5",
+ "effort": "medium",
+ "n": 316,
+ "usage": {
+  "input_tokens": 497610,
+  "output_tokens": 57241,
+  "cache_read_input_tokens": 814275,
+  "cache_creation_input_tokens": 2585
+ },
+ "approx_cost_usd": 1.74,
+ "errors": 68
+}
