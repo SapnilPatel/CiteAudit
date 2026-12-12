@@ -46,13 +46,12 @@ is kept as the three citation labels. On the 606 held-out test citations the cla
 $p=8\times10^{-5}$). We then report eight further interventions, an evidence oracle and a label
 audit, which together show that (i) retrieval is no longer the bottleneck, (ii) every additional
 idea converges on the same cross-validated macro-F1 of 0.57, and (iii) a sizeable share of the
-remaining errors reflects label ambiguity. We also compare against large language models prompted with the annotation
-guidelines: the frontier model Claude Opus 5.5, gpt-oss-20b, a 27B reasoning model and a 27B medical
-model. Opus 5.5 matches our 435M-parameter classifier on accuracy (0.686) but has lower macro-F1
-(0.511): it rarely flags a citation, catching only 30\% of inaccurate ones, and it refused 11\% of
-test citations on biological-safety grounds. Every LLM errs in a different direction from our
-classifier, and averaging the two families gives the best systems (up to 0.726 accuracy). Detecting subtle misrepresentation, especially
-oversimplification, remains open. All code, data processing, predictions and both models are
+remaining errors reflects label ambiguity. Prompted with the annotation guidelines, the frontier model Claude Opus 5.5 ties our 435M-parameter
+classifier on accuracy (0.686) but has lower macro-F1 (0.511): it ranks citations well but rarely calls
+one inaccurate. A combiner learned by cross-validation on the training set, which reads both models'
+outputs, reaches \textbf{0.711 accuracy and 0.671 macro-F1} on test: +0.096 macro-F1 over our
+classifier (95\% CI +0.043 to +0.151) and +0.147 over the reproduced paper system, with \NA{} F1 rising
+from 0.43 to 0.53. Oversimplification remains the hardest error type. All code, data processing, predictions and both models are
 released.
 \end{abstract}
 
@@ -93,6 +92,9 @@ one subgroup. And there are only 2,141 labelled training citations.
 \item A set of \textbf{controlled negative results} (synthetic misrepresentations, biomedical
   intermediate training, longer input, citation markers, rule-based checks, LLMs), an
   \textbf{evidence oracle} and a \textbf{label audit}, which together locate the remaining error.
+\item A comparison with \textbf{large LLMs} including the frontier model Claude Opus 5.5, and a
+  \textbf{learned combination} of Opus 5.5 with our classifier, fixed before its training data was read,
+  that gives the best result: 0.671 test macro-F1, our first significant macro-F1 gain over the paper.
 \item An open-source \textbf{tool} (\texttt{citeaudit check}) with both models on Hugging Face.
 \end{enumerate}
 
@@ -213,6 +215,8 @@ few seconds per citation (App.~\ref{app:examples}).
 \item[H5] Targeted additions raise the NLI classifier further: synthetic misrepresentations,
   biomedical intermediate training, longer input, citation markers, rule-based checks, or LLMs.
 \item[H6] Part of the remaining error is disagreement about labels rather than model failure.
+\item[H7] A frontier LLM improves on the classifier, alone or combined with it by a combiner learned on
+  train.
 \end{description}
 
 \subsection{Baselines}
@@ -434,8 +438,7 @@ interventions land at or below CV macro-F1 0.57.
 \toprule
 System (test, 606 citations) & Evidence & Acc. & Macro-F1 & F1$_{\textsc{na}}$ & Recall$_{\textsc{na}}$ & \AC{} flagged & AUC \\
 \midrule
-\textbf{Claude Opus 5.5}, guideline prompt (frontier) & our top-20 & \textbf{0.686} & 0.511 & 0.359 & 0.30 & \textbf{8\%} & \textbf{0.764} \\
-\quad + dev-fixed rule: \textsc{Irrelevant} if its score $\ge$ 15 & our top-20 & \textbf{0.701} & 0.599 & 0.329 & 0.25 & 9\% & -- \\
+\textbf{Claude Opus 5.5}, guideline prompt (frontier) & our top-20 & 0.686 & 0.511 & 0.359 & 0.30 & \textbf{8\%} & \textbf{0.764} \\
 GPT-4, paper's prompt (as reported by the paper) & MonoT5 top-5 & 0.65 & 0.45 & 0.09 & -- & -- & -- \\
 \texttt{gpt-oss-20b}, paper's prompt & MonoT5 top-5 & 0.625 & 0.548 & 0.48 & -- & -- & -- \\
 \texttt{gpt-oss-20b}, guideline prompt & MonoT5 top-20 & 0.637 & 0.574 & 0.545 & \textbf{0.74} & 38\% & 0.725 \\
@@ -446,9 +449,10 @@ MedGemma 27B (medical), guideline prompt & MonoT5 top-20 & 0.540 & 0.466 & 0.472
 \midrule
 Our NLI classifier, 435M (3 seeds) & our top-20 & 0.680 & 0.575 & 0.439 & 0.40 & \textbf{17\%} & 0.718 \\
 \midrule
-\textbf{Average: gpt-oss + Qwen 27B + our NLI + MultiVerS} & mixed & \textbf{0.726} & \textbf{0.616} & \textbf{0.548} & -- & -- & \textbf{0.790} \\
+Average: gpt-oss + Qwen 27B + our NLI + MultiVerS & mixed & \textbf{0.726} & 0.616 & \textbf{0.548} & -- & -- & \textbf{0.790} \\
 gpt-oss + our NLI, weights fitted on train & mixed & 0.677 & 0.601 & -- & -- & -- & 0.763 \\
 Opus 5.5 + our NLI, equal weights fixed in advance & our top-20 & 0.719 & 0.589 & 0.422 & 0.34 & 7\% & 0.770 \\
+\textbf{Opus 5.5 + our NLI, combiner learned on train (\S\ref{sec:h7})} & our top-20 & 0.711 & \textbf{0.671} & 0.530 & 0.56 & 21\% & 0.776 \\
 \bottomrule
 \end{tabular}}
 \caption{Large-LLM baselines on the same 606 test citations: Claude Opus 5.5 run by us, GPT-4
@@ -471,9 +475,7 @@ only for one of them, McNemar $p=0.82$) and is 10.2 points above the reproduced 
 Its errors are the opposite of gpt-oss's: it is the most \emph{conservative} system we tested, flagging
 only 8\% of accurate citations but catching only 30\% of inaccurate ones, 29\% of \textsc{Etiquette} and
 22\% of irrelevant citations. It does rank citations best of any single model (AUC 0.764 vs.\ 0.716 for
-ours), so the problem is where it draws the line, not what it understands: the team's dev-fixed rule
-for \textsc{Irrelevant} lifts it to 0.701 / 0.599, above our classifier on both metrics, though this
-rule is a secondary analysis. On \textsc{Oversimplify} it is no better than anything else (15\%).
+ours), so the problem is where it draws the line, not what it understands (\S\ref{sec:h7}). On \textsc{Oversimplify} it is no better than anything else (15\%).
 Finally, a practical finding: Opus 5.5 \textbf{refused 11\% of citations} (64 test, 68 dev), all in its
 biological-safety category, because the cited papers discuss viruses and pathogens. A citation checker
 built on it would need a fallback; ours ran these through Claude Opus 5 (the server-side fallback),
@@ -497,10 +499,55 @@ differently (gpt-oss, Qwen 27B, our NLI classifier, MultiVerS), with the members
 the test run, reaches 0.726 accuracy and 0.790 AUC, above our classifier on \NA{} F1 (+0.099, CI
 +0.017 to +0.189) and AUC (+0.070). Fitting the weights by cross-validation on train adds nothing
 over plain averaging (macro-F1 $-0.003$). The members were chosen after their individual test
-scores were known, so we report this as a promising direction rather than our headline result. The
-Opus 5.5 combination was fixed before its run (equal weights, no tuning): it reaches 0.719 accuracy,
-+3.9 points over our classifier (58 vs.\ 34 citations, McNemar $p=0.016$), with the same macro-F1
-(+0.015, CI $-0.033$ to $+0.063$).
+scores were known, so we do not use it as our headline. A plain equal-weight average of Opus 5.5 and
+our classifier, fixed before the run, gains accuracy (0.719, McNemar $p=0.016$) but not macro-F1
+(0.589): averaging cannot move Opus's decision line. Learning the combination can.
+
+\subsection{H7: a learned combination with the frontier model}
+\label{sec:h7}
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lcc}
+\toprule
+Train, 3-fold CV by article (2,127 citations) & Acc. & Macro-F1 \\
+\midrule
+Our NLI classifier alone & 0.676 & 0.569 \\
+Opus 5.5 alone & 0.693 & 0.494 \\
+Equal-weight average & 0.711 & 0.573 \\
+\quad + per-class offsets & 0.682 & 0.593 \\
+Logistic regression on both & 0.732 & 0.632 \\
+\quad \textbf{+ nested per-class offsets (selected)} & 0.719 & \textbf{0.659} \\
+\midrule
+\textbf{Selected, applied once to test} & 0.711 & \textbf{0.671} \\
+\bottomrule
+\end{tabular}
+\caption{Learning to combine Opus 5.5 with our classifier. All choices by CV on train; test scored once.}
+\label{tab:h7}
+\end{table}
+
+To use what Opus knows without its bias, we ran it on all 2,141 training citations (on the
+cross-validated reranker's evidence, the same input behind our classifier's out-of-fold predictions)
+and learned the combination there. The design was committed to the repository before any training
+output was read: features are our classifier's out-of-fold log-probabilities and Opus's three scores
+and label; four candidates (Table~\ref{tab:h7}) are compared by 3-fold CV over the same article folds,
+with per-class decision offsets tuned in a nested inner CV so the score is not optimistic; the best is
+refitted on all of train and applied to test once; and it must beat our classifier's own CV macro-F1.
+The 8 training citations quoted as examples in the prompt, and 6 that Opus refused twice, are excluded.
+
+The selected model, a logistic regression with nested offsets, reaches CV macro-F1 0.659 against 0.569
+for our classifier, and on test \textbf{0.711 accuracy and 0.671 macro-F1}. Against our classifier this
+is +0.096 macro-F1 (95\% CI +0.043 to +0.151; resampling articles, +0.048 to +0.136) and +3.1 accuracy
+points ($p=0.12$); against the reproduced paper system it is +0.147 macro-F1 (CI +0.080 to +0.212) and
++12.7 accuracy points ($p=4.5\times10^{-7}$), our first macro-F1 gain over the paper whose interval
+excludes zero. \NA{} F1 rises to 0.530 (paper: 0.43) and \NEI{} F1 to 0.682. The gain is largest on
+the subtle types our classifier missed: \textsc{Not\_Substantiate} 34\% $\to$ 69\%, \textsc{Misquote}
+33\% $\to$ 67\%, \textsc{Contradict} 42\% $\to$ 67\%, \textsc{Oversimplify} 17\% $\to$ 32\%, at the cost of
+more false alarms on accurate citations (17\% $\to$ 21\%). On dev the same model reaches 0.752 macro-F1.
+\textbf{H7 is supported for the combination, not for the LLM alone}: the frontier model adds
+information that neither it nor our classifier uses well on its own, and a decision learned from
+2k labelled citations recovers it. The cost is a paid API call per citation and an 11--16\% refusal
+rate that needs a fallback model.
 
 \subsection{Seed variance and the released model}
 \label{sec:release}
@@ -579,16 +626,17 @@ fine-grained annotation.
 (1) \textbf{The classifier, not retrieval, was the bottleneck.} We gained 11 points of evidence
 recall and it changed nothing downstream; reframing the task as NLI and keeping the NLI head gave
 +9.6 accuracy points, mostly by cutting false alarms on accurate citations in half.
-(2) \textbf{Past that, every idea hits the same ceiling.} Data, pretraining, input format and
+(2) \textbf{Past that, every change to a single small model hits the same ceiling.} Data, pretraining, input format and
 explicit rules all converge at CV macro-F1 0.57, and seed variance ($\pm$0.02) is as large as most
 claimed gains in this setting, so single-seed comparisons on this benchmark are unreliable.
-(3) \textbf{Subtle misrepresentation is still open.} \NA{} F1 is 0.39--0.44, no better than the
-paper's 0.43. Our tool is wrong about one time in three: it is a triage aid that points a person to
-the right passage, not a verdict.
-(4) \textbf{Large LLMs are a complement, not a replacement.} A frontier model prompted with the
-annotation guidelines is no more accurate than our 435M classifier and has lower macro-F1; each LLM
-draws the line between accurate and inaccurate in a different place, and averaging it with our
-classifier beats both.
+(3) \textbf{Subtle misrepresentation needs more than a small model.} Our classifier alone reaches
+\NA{} F1 0.44, no better than the paper's 0.43; only the learned combination with a frontier LLM lifts
+it to 0.53. Oversimplification is still caught only a third of the time, and the best system is wrong
+on about three citations in ten: a triage aid that points a person to the right passage, not a verdict.
+(4) \textbf{A frontier LLM is a complement, not a replacement.} Alone, Claude Opus 5.5 is no more
+accurate than our 435M classifier and has lower macro-F1, because it draws the line between accurate and
+inaccurate in the wrong place. Combined with our classifier through a decision learned on train, it gives
+the best system: 0.671 macro-F1, +0.096 over our classifier and +0.147 over the paper.
 
 \paragraph{Next steps.}
 \begin{itemize}\itemsep0pt
@@ -598,11 +646,10 @@ classifier beats both.
 \item \textbf{Decompose the decision}: separate heads for relevance (is this the right paper?),
   attribution (does the paper report this itself or cite others? which targets \textsc{Etiquette}),
   and faithfulness (is the claim stated at the right strength?), trained with masked losses.
-\item \textbf{Calibrate the LLMs instead of trusting their labels}: Opus 5.5 ranks citations best
-  (AUC 0.764) but labels too few as inaccurate; thresholds on its scores chosen by cross-validation
-  on train, and other frontier families (GPT, Gemini), are the next measurements.
-\item \textbf{Validate the cross-family ensemble properly}: choose members on train CV only (the
-  LLM predictions on train now exist) and report on test once.
+\item \textbf{Distil the combination}: train our classifier on Opus 5.5's training-set scores as soft
+  targets, to keep the gain without a paid API call and without refusals.
+\item \textbf{Add model families to the learned combiner}: GPT- and Gemini-class models and the team's
+  gpt-oss runs, chosen by train CV only.
 \item \textbf{Target oversimplification}: contrastive training pairs built from the paper's own
   hedged sentences (``in mice'', ``in a subgroup'') rather than free LLM rewrites.
 \end{itemize}
@@ -623,10 +670,12 @@ the paper's GPT-4 result in passing. For this report we \textbf{ran a current fr
 same evidence our classifier reads, and added it to a dedicated LLM comparison (\S\ref{sec:llm},
 Table~\ref{tab:llm}) alongside GPT-4 (reported by the paper), gpt-oss-20b with two prompts and two
 evidence sources, a gpt-oss-20b agent, a 27B reasoning model and a 27B medical model, with paired
-significance tests, per-class recall and false-alarm rates. The result sharpened our conclusions:
-the frontier model ties our classifier on accuracy and trails it on macro-F1, refuses 11\% of
-biomedical citations, and errs in the opposite direction to the open LLMs; combining it with our
-classifier gives a significant accuracy gain. We added this to the abstract, takeaways and future work.
+significance tests, per-class recall and false-alarm rates. We then ran it on all 2,141 training citations
+and learned how to combine it with our classifier (\S\ref{sec:h7}). This changed our results: the
+frontier model alone ties our classifier on accuracy and trails it on macro-F1, but the learned
+combination is our best system (test macro-F1 0.671, +0.096 over our classifier, +0.147 over the paper,
+both significant). It is now in the abstract, contributions, a new hypothesis (H7), takeaways and future
+work. The Opus 5.5 runs cost about \$23 in total.
 
 \paragraph{Midterm feedback.} At the midterm, our improved retrieval had not improved
 classification. We diagnosed why (\S\ref{sec:diag}), replaced the classifier, and made the reasons
@@ -636,7 +685,8 @@ for every subsequent decision explicit as pre-registered hypotheses and gates (\
 The test set has only 20 articles, so effects smaller than a few points cannot be separated from
 noise. The label audit has one non-expert rater. All results are on one benchmark in one domain.
 The released model is wrong on about a third of citations, and a user who trusted its \AC{} verdicts
-would miss more than half of the real misrepresentations.
+would miss more than half of the real misrepresentations. The best system needs a paid frontier-model
+call per citation, and that model refuses 11--16\% of biomedical citations on safety grounds.
 
 \section*{Ethics Statement}
 A citation checker could be misused to label authors' work as misleading. We present the tool as a
@@ -724,7 +774,10 @@ Batches API; 68 dev and 64 test requests ended with \texttt{stop\_reason = refus
 \texttt{bio}, and were re-sent once with server-side fallback, which routed 65 and 55 of them to
 \texttt{claude-opus-5} (the rest were answered by Opus 5.5 on the second attempt). About 3.8M input
 tokens (2.4M served from cache) and 0.18M output tokens; cost about \$5.2 for the batches and \$1.5
-for the retries. Code: \texttt{scripts/llm\_frontier.py}, \texttt{scripts/eval\_frontier.py};
+for the retries. The training run (2,141 citations, on the cross-validated reranker's evidence) had 342
+refusals (16\%), 336 answered on re-sending; it cost about \$11.9 for the batch and \$4.3 for the
+retries. The combiner is \texttt{scripts/combine\_frontier.py} (offsets in the final model: 0, +0.5,
++0.8 for \AC, \NA, \NEI). Code: \texttt{scripts/llm\_frontier.py}, \texttt{scripts/eval\_frontier.py};
 predictions and the full report: \texttt{results/classification/frontier/}. On dev the model scores
 0.703 accuracy and 0.522 macro-F1 (ours: 0.693 / 0.600).
 

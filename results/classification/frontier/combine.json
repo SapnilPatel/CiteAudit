@@ -1,0 +1,247 @@
+{
+ "n_cv": 2127,
+ "excluded_in_prompt": [
+  322,
+  736,
+  747,
+  943,
+  1042,
+  1872,
+  2036,
+  2076
+ ],
+ "missing_opus": 6,
+ "nli_alone": {
+  "accuracy": 0.676,
+  "macro_f1": 0.569
+ },
+ "opus_alone": {
+  "accuracy": 0.693,
+  "macro_f1": 0.494
+ },
+ "cv": {
+  "avg": {
+   "accuracy": 0.711,
+   "macro_f1": 0.573,
+   "per_fold": [
+    0.588,
+    0.569,
+    0.547
+   ]
+  },
+  "avg+bias": {
+   "accuracy": 0.682,
+   "macro_f1": 0.593,
+   "per_fold": [
+    0.596,
+    0.554,
+    0.597
+   ]
+  },
+  "lr": {
+   "accuracy": 0.732,
+   "macro_f1": 0.632,
+   "per_fold": [
+    0.659,
+    0.584,
+    0.633
+   ]
+  },
+  "lr+bias": {
+   "accuracy": 0.719,
+   "macro_f1": 0.659,
+   "per_fold": [
+    0.666,
+    0.603,
+    0.673
+   ]
+  }
+ },
+ "winner": "lr+bias",
+ "gate_passed": true,
+ "final_bias": [
+  0.0,
+  0.5,
+  0.8
+ ],
+ "dev": {
+  "combined": {
+   "accuracy": 0.782,
+   "macro_f1": 0.752,
+   "f1": {
+    "ACCURATE": 0.845,
+    "NOT_ACCURATE": 0.667,
+    "IRRELEVANT": 0.744
+   },
+   "recall": {
+    "ACCURATE": 0.859,
+    "NOT_ACCURATE": 0.663,
+    "IRRELEVANT": 0.667
+   },
+   "accurate_flagged": 0.141,
+   "confusion": [
+    [
+     164,
+     27,
+     0
+    ],
+    [
+     31,
+     67,
+     3
+    ],
+    [
+     2,
+     6,
+     16
+    ]
+   ],
+   "auc": 0.852
+  },
+  "vs_ours": {
+   "mcnemar": {
+    "right_only_a": 44,
+    "right_only_b": 16,
+    "p": 0.00039
+   },
+   "bootstrap": {
+    "delta_macro_f1": 0.152,
+    "ci95": [
+     0.095,
+     0.215
+    ]
+   },
+   "bootstrap_by_article": {
+    "delta_macro_f1": 0.152,
+    "ci95": [
+     0.082,
+     0.243
+    ]
+   }
+  }
+ },
+ "test": {
+  "combined": {
+   "accuracy": 0.711,
+   "macro_f1": 0.671,
+   "f1": {
+    "ACCURATE": 0.8,
+    "NOT_ACCURATE": 0.53,
+    "IRRELEVANT": 0.682
+   },
+   "recall": {
+    "ACCURATE": 0.793,
+    "NOT_ACCURATE": 0.565,
+    "IRRELEVANT": 0.58
+   },
+   "accurate_flagged": 0.207,
+   "confusion": [
+    [
+     306,
+     79,
+     1
+    ],
+    [
+     69,
+     96,
+     5
+    ],
+    [
+     4,
+     17,
+     29
+    ]
+   ],
+   "auc": 0.776
+  },
+  "vs_ours": {
+   "mcnemar": {
+    "right_only_a": 77,
+    "right_only_b": 58,
+    "p": 0.12
+   },
+   "bootstrap": {
+    "delta_macro_f1": 0.096,
+    "ci95": [
+     0.043,
+     0.151
+    ]
+   },
+   "bootstrap_by_article": {
+    "delta_macro_f1": 0.096,
+    "ci95": [
+     0.048,
+     0.136
+    ]
+   }
+  },
+  "vs_paper": {
+   "mcnemar": {
+    "right_only_a": 154,
+    "right_only_b": 77,
+    "p": 4.5e-07
+   },
+   "bootstrap": {
+    "delta_macro_f1": 0.147,
+    "ci95": [
+     0.08,
+     0.212
+    ]
+   },
+   "bootstrap_by_article": {
+    "delta_macro_f1": 0.147,
+    "ci95": [
+     0.077,
+     0.212
+    ]
+   }
+  },
+  "by_fine_label": {
+   "ACCURATE": {
+    "n": 370,
+    "combined": 0.795,
+    "ours": 0.827
+   },
+   "CONTRADICT": {
+    "n": 12,
+    "combined": 0.667,
+    "ours": 0.417
+   },
+   "ETIQUETTE": {
+    "n": 73,
+    "combined": 0.644,
+    "ours": 0.575
+   },
+   "INDIRECT": {
+    "n": 7,
+    "combined": 0.714,
+    "ours": 0.857
+   },
+   "INDIRECT_NOT_REVIEW": {
+    "n": 9,
+    "combined": 0.778,
+    "ours": 0.889
+   },
+   "IRRELEVANT": {
+    "n": 50,
+    "combined": 0.58,
+    "ours": 0.48
+   },
+   "MISQUOTE": {
+    "n": 9,
+    "combined": 0.667,
+    "ours": 0.333
+   },
+   "NOT_SUBSTANTIATE": {
+    "n": 29,
+    "combined": 0.69,
+    "ours": 0.345
+   },
+   "OVERSIMPLIFY": {
+    "n": 47,
+    "combined": 0.319,
+    "ours": 0.17
+   }
+  }
+ }
+}
