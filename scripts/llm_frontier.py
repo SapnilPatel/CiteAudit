@@ -28,7 +28,10 @@ OUT = ROOT / 'results' / 'classification' / 'frontier'
 MODEL = 'claude-opus-5-5'
 EFFORT = 'medium'
 PRICE_IN, PRICE_OUT = 4.00, 20.00   # $ per 1M tokens, standard; batches are half
-EVIDENCE = {'dev': ('ours_20r', 'claims_dev.jsonl'), 'test': ('ours_20r_test', 'claims_test.jsonl')}
+EVIDENCE = {'dev': ('ours_20r', 'claims_dev.jsonl'), 'test': ('ours_20r_test', 'claims_test.jsonl'),
+            # train: the cross-validated reranker's evidence, the same premise behind our classifier's
+            # out-of-fold predictions, so a combiner can be fitted by CV on train
+            'train': ('ours_20r_train_cv', 'claims_train.jsonl')}
 LABELS = ['ACCURATE', 'NOT_ACCURATE', 'IRRELEVANT']
 
 # Verbatim from sliuliu/citation-integrity scripts/llm_threeclass.py (IMPROVED_INSTRUCTIONS).
@@ -256,7 +259,7 @@ def main():
     s = sub.add_parser('smoke'); s.add_argument('--n', type=int, default=3)
     e = sub.add_parser('estimate'); e.add_argument('--out-tokens', type=int, default=800)
     for name in ('submit', 'collect', 'retry'):
-        x = sub.add_parser(name); x.add_argument('--split', choices=['dev', 'test'], required=True)
+        x = sub.add_parser(name); x.add_argument('--split', choices=['dev', 'test', 'train'], required=True)
     args = p.parse_args()
     client = anthropic.Anthropic()
     {'smoke': cmd_smoke, 'estimate': cmd_estimate, 'submit': cmd_submit, 'collect': cmd_collect, 'retry': cmd_retry}[args.cmd](client, args)
