@@ -1,0 +1,685 @@
+\documentclass[10pt]{article}
+\usepackage[final]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usetikzlibrary{positioning,arrows.meta}
+
+\definecolor{ours}{HTML}{B5562A}
+\definecolor{base}{HTML}{8A8A8A}
+\newcommand{\NA}{\textsc{Not Accurate}}
+\newcommand{\AC}{\textsc{Accurate}}
+\newcommand{\NEI}{\textsc{Not Enough Info}}
+
+\title{Citation Checker: Does a Biomedical Citation Say What Its Source Said?\\
+\large Reproducing and Extending Sarol et al.\ (2024) --- CSCI 544 Final Report, Group 23}
+
+\author{CSCI 544 Group 23 \\
+  University of Southern California \\
+  \texttt{github.com/SapnilPatel/CiteAudit}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+When a scientific paper cites another, readers trust that the cited paper supports the statement.
+Often it does not. We build a system that reads a citing sentence and the full text of the cited
+paper, finds the few sentences that bear on the claim, and labels the citation \AC, \NA{} or \NEI.
+Starting from a faithful reproduction of the Citation-Integrity pipeline of
+\citet{sarol2024citation} (test accuracy 0.584 against the published 0.59), we make two changes: a
+fine-tuned biomedical cross-encoder that raises evidence Recall@20 from 0.529 to 0.638, and a
+DeBERTa-v3 natural-language-inference (NLI) classifier whose entailment/contradiction/neutral head
+is kept as the three citation labels. On the 606 held-out test citations the classifier reaches
+0.680 accuracy and 0.575 macro-F1, +9.6 accuracy points over the reproduced system (McNemar
+$p=8\times10^{-5}$). We then report eight further interventions, an evidence oracle and a label
+audit, which together show that (i) retrieval is no longer the bottleneck, (ii) every additional
+idea converges on the same cross-validated macro-F1 of 0.57, and (iii) a sizeable share of the
+remaining errors reflects label ambiguity. Detecting subtle misrepresentation, especially
+oversimplification, remains open. All code, data processing, predictions and both models are
+released.
+\end{abstract}
+
+%=====================================================================
+\section{Introduction}
+\label{sec:intro}
+
+\paragraph{What we are trying to do.} Scientific papers back up their statements by pointing to
+earlier papers. We want a tool that, given one such statement and the paper it points to, answers a
+simple question: \emph{does the cited paper actually say this?} The answer is one of three:
+yes (\AC), no, the statement stretches, twists or invents what the source says (\NA), or the source
+is about something else entirely (\NEI). The tool also shows the sentences of the cited paper it
+based its answer on, so a person can check it in seconds.
+
+\paragraph{Who cares.} Citation errors are common and they spread. A meta-analysis of quotation
+accuracy in medical journals found errors in about a quarter of citations, roughly half of them
+serious \citep{jergas2015quotation}, and \citet{greenberg2009citation} showed how chains of
+distorted citations can turn a weak finding into accepted ``fact''. Checking a citation by hand
+means finding the right passage in a paper of several thousand words; reviewers and editors rarely
+have time. A reliable automatic checker would let journals, reviewers, and readers triage which
+citations deserve a close look, and would make misrepresentation easier to catch before it
+propagates. In the Citation-Integrity benchmark we use, annotators judged about 30\% of citations
+inaccurate and a further 7\% irrelevant to the paper they cite.
+
+\paragraph{Why it is hard.} A cited article has about 239 sentences, and on average only about 2.5
+of them are the evidence an annotator used. The errors that matter are often subtle: a claim that
+generalises a mouse result to humans, or reports ``a 30\% reduction'' when the paper reported 30\% in
+one subgroup. And there are only 2,141 labelled training citations.
+
+\paragraph{Contributions.}
+\begin{enumerate}\itemsep0pt
+\item A full, independent \textbf{reproduction} of the Sarol et al.\ pipeline, including fixes
+  needed to run the released code and a corrected label mapping (\S\ref{sec:method}, App.~\ref{app:repro}).
+\item A fine-tuned \textbf{in-domain reranker} with neighbour-sentence context: +0.109 Recall@20
+  (95\% CI +0.084 to +0.131), better on 17 of 20 test articles.
+\item An \textbf{NLI-pretrained classifier} that keeps its NLI head: +9.6 accuracy points over the
+  reproduced paper system ($p=8\times10^{-5}$), the main result.
+\item A set of \textbf{controlled negative results} (synthetic misrepresentations, biomedical
+  intermediate training, longer input, citation markers, rule-based checks, LLMs), an
+  \textbf{evidence oracle} and a \textbf{label audit}, which together locate the remaining error.
+\item An open-source \textbf{tool} (\texttt{citeaudit check}) with both models on Hugging Face.
+\end{enumerate}
+
+%=====================================================================
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Citation integrity.} Studies of citation accuracy have mostly been manual audits
+\citep{jergas2015quotation,greenberg2009citation}. \citet{sarol2024citation} introduced
+Citation-Integrity, the first large corpus of biomedical citations annotated against the
+\emph{full text} of the cited paper with fine-grained error types and evidence sentences, and a
+three-stage baseline: BM25 \citep{robertson2009bm25} retrieves 60 candidate sentences, a zero-shot
+MonoT5 \citep{nogueira2020monot5} reranks them, and MultiVerS \citep{wadden2022multivers}, a
+Longformer claim verifier, labels the citation from the top 20. It reaches 0.59 accuracy and 0.52
+macro-F1, and only 0.43 F1 on \NA. They also report that GPT-4 prompted zero-shot does poorly on
+\NA{} (F1 0.09).
+
+\paragraph{Scientific claim verification.} SciFact \citep{wadden2020scifact} and HealthVer
+\citep{sarrouti2021healthver} frame verification as support/refute/not-enough-info against
+abstracts; MultiVerS is the standard model. These datasets judge \emph{claims written for
+verification} against abstracts, whereas citations are written by authors in passing, are checked
+against full texts, and fail in subtler ways (oversimplification, citing for something the paper
+only mentions).
+
+\paragraph{Retrieval and NLI.} Fine-tuned cross-encoders \citep{nogueira2019passage} on top of BM25
+are the standard strong reranker; PubMedBERT \citep{gu2021pubmedbert} is pretrained on biomedical
+text. NLI models trained on MNLI, FEVER, ANLI, LingNLI and WANLI
+\citep{williams2018mnli,thorne2018fever,nie2020anli,liu2022wanli} with DeBERTa-v3
+\citep{he2023debertav3} transfer well to new classification tasks with little data
+\citep{laurer2024less}.
+
+\paragraph{Limits of current practice and what is new.} The published pipeline has three
+weaknesses that we target: its reranker is general-domain and never trained on the task; its
+classifier is pretrained for scientific claim verification on abstracts but fine-tuned on only
+2k citations; and its evaluation reports single runs without significance tests on a test set of
+only 20 articles. Our approach is new in (a) training the reranker on the task with sentence
+context, (b) reframing citation checking as NLI and \emph{keeping} the NLI head so that the
+model starts from a working faithfulness judge rather than a random classifier, and (c) a stricter
+protocol (article-level cross-validation, multiple seeds, paired significance tests, pre-registered
+gates). We expected (b) to work because our error analysis (\S\ref{sec:diag}) showed 76\% of the
+remaining errors were faithfulness judgements on evidence that \emph{had} been retrieved, exactly the
+judgement NLI models learn from about a million examples.
+
+%=====================================================================
+\section{Method}
+\label{sec:method}
+
+\subsection{Task and data}
+Each example is a citing sentence (the \emph{citance}) and the full text of one cited article, split
+into sentences. We use the official Citation-Integrity split, which separates articles:
+train 2,141 citations (70 articles), dev 316, test 606 (20 articles; 386 \AC, 170 \NA, 50 \NEI).
+The nine annotated labels collapse to three as in the paper: \textsc{Accurate}, \textsc{Indirect}
+and \textsc{Indirect\_Not\_Review} $\to$ \AC; \textsc{Contradict}, \textsc{Oversimplify},
+\textsc{Not\_Substantiate}, \textsc{Misquote} and \textsc{Etiquette} (citing a paper for something
+it only reports from other work) $\to$ \NA; \textsc{Irrelevant} $\to$ \NEI. The paper lists eight
+fine labels; the data has nine (\textsc{Indirect\_Not\_Review} is extra), and deriving labels from
+the claims files alone mislabels about 14\% of dev citations, so we align the raw annotations to
+claim ids (App.~\ref{app:repro}).
+
+\subsection{Pipeline}
+Figure~\ref{fig:pipeline} shows the three stages.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=0.18cm, every node/.style={font=\scriptsize, align=center},
+  box/.style={draw, rounded corners=2pt, minimum height=0.95cm, text width=1.35cm, inner sep=2pt},
+  ours/.style={box, fill=ours!15, draw=ours}]
+\node[box] (in) {Citance +\\ full article\\ ($\sim$239 sent.)};
+\node[box, right=of in] (bm) {\textbf{BM25}\\ 239 $\to$ 60};
+\node[ours, right=of bm] (ce) {\textbf{PubMedBERT}\\ cross-encoder\\ 60 $\to$ 20};
+\node[ours, right=of ce] (nli) {\textbf{DeBERTa-v3}\\ NLI head\\ $\to$ label};
+\draw[-{Latex}] (in) -- (bm); \draw[-{Latex}] (bm) -- (ce); \draw[-{Latex}] (ce) -- (nli);
+\end{tikzpicture}
+\caption{Our pipeline. Shaded stages replace the paper's zero-shot MonoT5 and MultiVerS.}
+\label{fig:pipeline}
+\end{figure}
+
+\paragraph{Stage 1: BM25.} Same as the paper: the citance (markers removed) queries the article's
+sentences, BM25 with $k_1{=}0.9$, $b{=}0.4$, keeping the top 60.
+
+\paragraph{Stage 2: reranker (ours).} A cross-encoder initialised from PubMedBERT
+(\texttt{BiomedBERT-base-uncased-abstract-fulltext}) scores each (citance, candidate) pair. Each
+candidate is shown with its previous and next sentence, marked, because evidence often spans
+sentences. Training uses a listwise loss: one gold evidence sentence against four negatives sampled
+from BM25 ranks 5--100, softmax cross-entropy within the group; 1 epoch, lr $2\times10^{-5}$,
+10\% warmup, max length 192. The recipe was chosen on dev; test was scored once.
+
+\paragraph{Stage 3: NLI classifier (ours).} We fine-tune
+\texttt{DeBERTa-v3-large-mnli-fever-anli-ling-wanli} \citep{laurer2024less} (435M parameters).
+The \emph{premise} is the reranker's top 20 sentences in rank order and the \emph{hypothesis} is the
+citance with citation markers removed; at 512 tokens about 12 sentences fit. Crucially we keep the
+pretrained three-way head and map entailment $\to$ \AC, contradiction $\to$ \NA, neutral $\to$ \NEI,
+so fine-tuning adjusts an existing judge rather than learning one from 2k examples. Training: AdamW,
+lr $10^{-5}$, weight decay 0.01, 10\% linear warmup then linear decay, gradient clipping 1.0,
+effective batch 8 (2 $\times$ 4 accumulation), 3 epochs, square-root inverse-frequency class weights
+(0.72 / 1.06 / 2.23), fp16 on one Colab T4 ($\sim$25 min per run). The epoch is chosen on dev, with
+the zero-shot model (epoch 0) as a candidate. The final system averages the class probabilities of
+three seeds; the released single checkpoint is chosen by a rule fixed in advance (\S\ref{sec:release}).
+
+\subsection{Tool}
+\texttt{citeaudit check} runs the full pipeline on a PDF, a text file or a PubMed Central id, and
+prints the label, the class probabilities, and the evidence sentences. It runs on a laptop CPU in a
+few seconds per citation (App.~\ref{app:examples}).
+
+%=====================================================================
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Hypotheses}
+\begin{description}\itemsep0pt
+\item[H1] The published pipeline can be reproduced from the released data and checkpoints.
+\item[H2] A reranker trained on the task, with sentence context, retrieves more gold evidence than
+  zero-shot MonoT5.
+\item[H3] Better evidence leads to better citation labels.
+\item[H4] An NLI-pretrained classifier that keeps its NLI head labels citations better than
+  MultiVerS.
+\item[H5] Targeted additions raise the NLI classifier further: synthetic misrepresentations,
+  biomedical intermediate training, longer input, citation markers, rule-based checks, or LLMs.
+\item[H6] Part of the remaining error is disagreement about labels rather than model failure.
+\end{description}
+
+\subsection{Baselines}
+(1) The paper's published numbers; (2) the paper's system re-run by us on the same split, which
+gives paired predictions for significance tests; (3) our best pre-midterm system, an ensemble of
+MultiVerS and a fine-tuned BiomedBERT classifier; (4) open LLMs (Qwen2.5-7B-Instruct zero-shot and
+Qwen2.5-3B fine-tuned with QLoRA \citep{qwen2024qwen25,dettmers2023qlora}); and (5) a group member's
+few-shot \texttt{gpt-oss-20b} \citep{openai2025gptoss} classifier, built independently.
+
+\subsection{Metrics}
+Retrieval: Recall@$k$ pooled over all 1,215 gold evidence sentences and MRR truncated at rank 20, both
+in the paper's definitions, plus AllGold@20, the share of citations whose \emph{complete} gold
+evidence is in the top 20. Classification: accuracy (the paper's micro-F1), macro-F1 (the paper's
+main metric), and per-class F1. We also report, by fine label, the share labelled correctly.
+
+\subsection{Protocol}
+Test contains only 20 articles, so we guard against overfitting to it. \textbf{Every design choice is
+made by 3-fold cross-validation over train, with folds split by article} (2,141 out-of-fold
+predictions), or on dev. Each new idea has a gate fixed before running: it must beat the current
+classifier's CV macro-F1 (0.570) and not lower \NA{} F1, or it is not run on test. Test is scored
+once per system. Comparisons use the McNemar exact test on accuracy and a paired bootstrap (2,000
+resamples) on macro-F1; for the main result we also resample whole articles. Because seed variance
+is large, we report three seeds wherever affordable.
+
+\subsection{Diagnostic experiments}
+\textbf{Evidence oracle} (H3): the same classifier with the gold evidence placed first in the
+premise (same 20-sentence budget), and with gold evidence only.
+\textbf{Label audit} (H6): of 694 CV errors, 97 are \emph{confident disagreements}, where two
+independently trained classifiers predict the same wrong label with probability $>0.95$; we sample 30
+at random and judge each against its evidence.
+
+%=====================================================================
+\section{Results and Discussion}
+\label{sec:results}
+
+\subsection{H1: the paper reproduces}
+Re-running the authors' pipeline and released MultiVerS checkpoint gives Recall@20 0.529 and MRR
+0.323 (published 0.53, 0.32), and test accuracy 0.584, macro-F1 0.524, \NA{} F1 0.426 (published
+0.59, 0.52, 0.43; Table~\ref{tab:main}). \textbf{Supported.} One trap is worth reporting: averaging
+recall per query instead of pooling it over sentences inflates Recall@20 by 0.07, which in an early
+draft made us appear 7 points better than the paper. We withdrew that claim.
+
+\subsection{H2: retrieval improves}
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{2.8pt}
+\resizebox{\columnwidth}{!}{\begin{tabular}{lcccc}
+\toprule
+System (test) & R@5 & R@20 & MRR & All@20 \\
+\midrule
+Paper, published & 0.28 & 0.53 & 0.32 & -- \\
+BM25 only & 0.220 & 0.444 & 0.257 & 0.290 \\
+BM25+MonoT5 (reproduced) & 0.298 & 0.529 & 0.323 & 0.372 \\
+\quad + neighbour context & 0.295 & 0.575 & 0.253 & 0.460 \\
+\textbf{BM25 + our reranker} & \textbf{0.385} & \textbf{0.638} & \textbf{0.365} & \textbf{0.493} \\
+\bottomrule
+\end{tabular}}
+\caption{Evidence retrieval on test (606 citations, 1,215 gold sentences). All@20: complete gold
+evidence in the top 20.}
+\label{tab:retrieval}
+\end{table}
+The trained reranker improves every metric (Table~\ref{tab:retrieval}): +0.109 Recall@20 (95\% CI
++0.084 to +0.131, article-level paired bootstrap), better on 17 of 20 articles, and the complete
+evidence of a citation is in the top 20 for 49\% of citations instead of 37\%. Neighbour context alone
+explains +0.046 of it with zero-shot MonoT5. An independent retrain of the reranker (the released
+one) gives 0.627, so the gain is stable. \textbf{Supported.}
+
+\subsection{H3: better evidence does not mean better labels}
+\label{sec:diag}
+Feeding the paper's MultiVerS our better evidence did not change its accuracy (dev 0.674 against
+0.677), and neither did fine-tuning it on our evidence. Even the gold evidence did not help it
+(dev macro-F1 0.656 with gold evidence first, against 0.684 with retrieved). An error budget of our
+pre-midterm best system showed why: \textbf{76\% of its errors were wrong judgements on citations
+whose evidence exists} (41\% were on accurate citations, mostly called inaccurate; 35\% on misrepresentations,
+mostly called accurate.) The same holds for our final classifier: putting the gold evidence first fixes 20 test
+citations and breaks 20 others (accuracy 0.662 both ways, McNemar $p=1.0$). \textbf{Not supported:}
+retrieval was not the bottleneck, the judgement was. This finding motivated H4.
+
+\subsection{H4: the NLI classifier (main result)}
+\begin{table*}[t]
+\centering\small
+\begin{tabular}{lccccc}
+\toprule
+System (test, 606 citations) & Acc. & Macro-F1 & F1$_{\textsc{a}}$ & F1$_{\textsc{na}}$ & F1$_{\textsc{nei}}$ \\
+\midrule
+\textit{Sarol et al.\ 2024, published} & \textit{0.59} & \textit{0.52} & \textit{0.69} & \textit{0.43} & \textit{0.42} \\
+Sarol et al.\ 2024, reproduced & 0.584 & 0.524 & 0.692 & 0.426 & 0.455 \\
+Qwen2.5-3B, QLoRA fine-tuned & 0.663 & 0.391 & 0.798 & 0.335 & 0.039 \\
+BiomedBERT classifier, our evidence (3 seeds, mean) & 0.662 & 0.489 & 0.789 & 0.438 & 0.239 \\
+MultiVerS + BiomedBERT ensemble (pre-midterm best) & 0.642 & 0.538 & 0.764 & 0.426 & 0.424 \\
+\midrule
+NLI classifier, single seed (mean $\pm$ sd of 3) & 0.668 $\pm$ .015 & 0.556 $\pm$ .015 & -- & -- & -- \\
+\textbf{NLI classifier, 3 seeds averaged (final)} & \textbf{0.680} & \textbf{0.575} & \textbf{0.796} & \textbf{0.439} & \textbf{0.490} \\
+NLI classifier, released checkpoint (seed 1) & 0.662 & 0.546 & 0.785 & 0.394 & 0.458 \\
+NLI + MultiVerS ensemble (weight chosen on dev) & 0.658 & 0.552 & 0.782 & 0.430 & 0.444 \\
+\bottomrule
+\end{tabular}
+\caption{Citation classification on test. All rows except the first were run by us on the same 606
+citations. F1$_{\textsc{a}}$, F1$_{\textsc{na}}$, F1$_{\textsc{nei}}$: per-class F1 for \AC, \NA, \NEI.
+The Qwen and BiomedBERT models predict \AC{} for most citations, which inflates accuracy but not macro-F1.}
+\label{tab:main}
+\end{table*}
+
+Table~\ref{tab:main} gives the main result. In cross-validation the NLI classifier lifts macro-F1
+from 0.428 (BiomedBERT) to 0.570, the largest single gain in the project, with gains on all three
+classes: \NEI{} F1 goes from 0.07 to 0.42, because the NLI ``neutral'' class transfers directly to
+``the cited paper is irrelevant''. On test, the three-seed model reaches 0.680 accuracy and 0.575
+macro-F1. Against the reproduced paper system it is right on 134 citations the paper's system gets
+wrong and wrong on 76 it gets right: \textbf{+9.6 accuracy points, McNemar $p=8\times10^{-5}$}
+(+9.0 against the published 0.59). Resampling whole articles gives a 95\% CI of +4.3 to +14.5 points,
+and it is more accurate on 12 of 20 articles, worse on 3. Each seed alone beats the paper's system on
+both metrics.
+
+The macro-F1 gain, +0.050, is positive but \textbf{not conclusive}: paired bootstrap CI $-0.009$ to
+$+0.111$ (article-level: $-0.011$ to $+0.108$). Macro-F1 weighs the two small classes (170 and 50
+test citations) as much as the large one, so its interval is wide. \textbf{H4 is supported for
+accuracy and directionally for macro-F1.}
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{l ccc c ccc}
+\toprule
+& \multicolumn{3}{c}{Paper, reproduced} && \multicolumn{3}{c}{Ours (3 seeds)} \\
+\cmidrule{2-4}\cmidrule{6-8}
+Gold $\downarrow$ & A & NA & NEI && A & NA & NEI \\
+\midrule
+Acc.\ (386) & 245 & 120 & 21 && \textbf{320} & 54 & 12 \\
+Not acc.\ (170) & 72 & 84 & 14 && 90 & 68 & 12 \\
+NEI (50) & 5 & 20 & 25 && 8 & 18 & 24 \\
+\bottomrule
+\end{tabular}
+\caption{Test confusion matrices (rows gold, columns predicted).}
+\label{tab:confusion}
+\end{table}
+
+\paragraph{Where the gain comes from.} Table~\ref{tab:confusion} shows it: the paper's system raises
+false alarms on 37\% of accurate citations, ours on 17\%. That is most of the gain. On the
+inaccurate citations we trade recall (84 $\to$ 68 caught) for precision (0.38 $\to$ 0.49), and \NA{}
+F1 stays at 0.44, essentially the paper's 0.43. In practice, a checker that flags one accurate
+citation in six instead of one in three is much more usable, but \textbf{we did not solve the
+detection of misrepresentation}.
+
+\paragraph{Why keep the NLI head.} Zero-shot, before any training on citations, the NLI model already
+separates faithful from misrepresenting dev citations as well as the task-trained MultiVerS (AUC
+0.689 against 0.683; it was given gold evidence, so this shows direction rather than size), and far
+better than BiomedBERT (0.610). Fine-tuning is still essential: zero-shot dev macro-F1 is 0.361.
+
+\paragraph{Ensembling with MultiVerS hurts.} Dev chose a 0.6 weight on MultiVerS because MultiVerS
+scores 0.674 macro-F1 on dev but 0.524 on test; with 24 \NEI{} citations, dev is too small to choose
+weights, which is why all later choices use cross-validation.
+
+\subsection{H5: nothing improves on the NLI classifier}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[xbar, width=0.72\columnwidth, height=5.2cm, bar width=6pt,
+  xmin=-0.042, xmax=0.012, xlabel={$\Delta$ CV macro-F1 vs.\ NLI classifier (0.570)},
+  xlabel style={font=\scriptsize}, yticklabel style={font=\scriptsize, align=right},
+  xticklabel style={font=\scriptsize, /pgf/number format/fixed}, scaled x ticks=false,
+  ytick={0,...,5}, yticklabels={Rule checks (stacked),Citation markers kept,Biomedical + 1024 tok.,Biomedical pretraining,Synthetic (cleaned),Synthetic (raw)},
+  nodes near coords, nodes near coords style={font=\tiny, /pgf/number format/fixed, /pgf/number format/precision=3},
+  axis x line*=bottom, axis y line*=left, enlarge y limits=0.12]
+\addplot[fill=base!60, draw=base] coordinates {
+  (-0.026,0) (-0.001,1) (0.000,2) (-0.008,3) (-0.013,4) (-0.028,5)};
+\end{axis}
+\end{tikzpicture}
+\caption{Six follow-up ideas, each judged by the same 3-fold article-level CV (2,141 citations).
+None beats the classifier.}
+\label{fig:ablation}
+\end{figure}
+
+We tested six additions (Figure~\ref{fig:ablation}); none passed its gate.
+
+\textbf{Synthetic misrepresentations.} An LLM rewrote $\sim$1,000 accurate training citations into
+misrepresentations (overstated, causal, wrong population or number). Raw, they \emph{lowered} CV
+macro-F1 by 0.028: the model learned the rewriter's style, so accuracy on real accurate citations
+fell from 0.77 to 0.66, a known annotation-artifact effect \citep{gururangan2018annotation}. After
+cleaning, the loss shrank to 0.013 but the gain on misrepresentations largely vanished too: real
+misrepresentations are mostly \textsc{Not\_Substantiate} (on topic but not stated), which a one-edit
+rewrite does not imitate.
+
+\textbf{Biomedical intermediate training and longer input.} One epoch on 15,589 human-labelled
+biomedical claim--evidence pairs (HealthVer, SciFact) before fine-tuning: $-0.008$. Adding a 1,024-token
+input so the model reads all 20 sentences recovered this (0.5701 against 0.5702), and on test the two
+models are indistinguishable (McNemar $p=0.76$). We kept the simpler, 2.5$\times$ faster model.
+
+\textbf{Citation markers.} 298 of 304 \textsc{Etiquette} citations cite inside a group of references,
+so we kept markers as \texttt{[CITED]} / \texttt{[CITED, with others]}. CV accuracy rose from 0.676 to
+0.695 (+41 citations, McNemar $p=0.015$) but macro-F1 did not move (0.569), and \textsc{Etiquette}
+recall was unchanged; after per-class bias recalibration the two models are identical (0.574 vs.\
+0.575). The markers shifted the decision boundary rather than improving separation.
+
+\textbf{Rule-based checks.} 18 features flag numbers, gene and drug names, negation and contrast
+cues in the citance that the evidence lacks (counting a percentage's complement, so ``35.6\% female''
+matches ``64.4\% male''). Stacked on the classifier's out-of-fold probabilities they add real signal
+(+0.032 over a matched stacker, $p=0.002$) but never beat the classifier itself (best $-0.026$),
+because what they detect is rare: the number check fires on 48\% of misquotations but misquotations
+are 1\% of the data. A first version of our gate compared only to the matched stacker, passed, and
+lost on test; we corrected the gate and report the failure.
+
+\textbf{LLMs.} Qwen2.5-7B zero-shot reaches 0.394 dev macro-F1 and Qwen2.5-3B fine-tuned 0.391 test
+macro-F1; both answer \AC{} for most citations and rank citations worse than MultiVerS in every
+class. A group member's few-shot \texttt{gpt-oss-20b} classifier is stronger on test (0.642 accuracy,
+0.595 macro-F1, \NA{} F1 0.542) and is the best detector of misrepresentation we have, but it flags
+37\% of accurate citations (ours: 17\%) and needs a 20B model. Averaging the two systems 50/50 gives
+0.698 / 0.604, but a weight chosen on dev gives 0.579, so we do not claim this combination.
+
+\textbf{H5 is not supported.} Including the earlier MultiVerS and BiomedBERT variants, eight
+interventions land at or below CV macro-F1 0.57.
+
+\subsection{Seed variance and the released model}
+\label{sec:release}
+Across seeds, test macro-F1 varies by $\pm$0.02, as much as any method difference we tested. For the
+release we retrained three seeds and fixed a selection rule before seeing test (the weight-averaged
+``model soup'' \citep{wortsman2022soups} if its dev macro-F1 is at least the seeds' mean, else the
+best dev seed). It chose seed 1 (dev 0.616 vs.\ 0.615 for seed 2), which turned out to be the
+weakest on test: 0.662 accuracy (+7.8 points over the reproduction, $p=0.002$), 0.546 macro-F1, and
+\NA{} F1 0.394. We kept the rule rather than select on test. Averaging the three retrained seeds
+gives 0.691 / 0.577, reproducing the final system.
+
+\subsection{Error analysis and H6}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[xbar, width=0.7\columnwidth, height=5.2cm, bar width=6pt, xmin=0, xmax=100,
+  xlabel={\% labelled correctly (test, 3-seed model)}, xlabel style={font=\scriptsize},
+  yticklabel style={font=\scriptsize}, xticklabel style={font=\scriptsize},
+  ytick={0,...,6}, yticklabels={Oversimplify (47),Misquote (9),Not substantiate (29),Contradict (12),Irrelevant (50),Etiquette (73),Accurate (386)},
+  nodes near coords, nodes near coords style={font=\tiny},
+  axis x line*=bottom, axis y line*=left, enlarge y limits=0.1]
+\addplot[fill=ours!70, draw=ours] coordinates {
+  (17,0) (33,1) (34,2) (42,3) (48,4) (58,5) (83,6)};
+\end{axis}
+\end{tikzpicture}
+\caption{Accuracy by fine-grained annotation type.}
+\label{fig:errors}
+\end{figure}
+
+Figure~\ref{fig:errors} breaks test accuracy down by annotated type. Accurate citations are kept 83\%
+of the time; \textsc{Etiquette} and irrelevant citations are handled reasonably. The model fails on
+the subtle types: oversimplification is caught only 17\% of the time, unsupported claims and
+misquotations about a third. With gold evidence these numbers are unchanged (except
+\textsc{Contradict}, 0.50 $\to$ 0.42), so these are failures of judgement on evidence the model
+already has.
+
+\paragraph{Label audit.} Of the 30 sampled confident errors, 13 (43\%) are clear model errors, 13
+(43\%) are debatable, where a reasonable annotator could choose either label, and 4 (13\%) appear
+mislabelled. The clear model errors cluster in three kinds of reasoning: \emph{numbers and
+complements} (``35.6\% female'' against ``64.4\% were male'', called \NA), \emph{swapped entities or
+conditions} (a claim for BRCA1/2 that the paper makes only for BRCA1), and \emph{negation}
+(``Unlike other reports [X], \ldots was not a predictor'', which correctly cites X for the opposite
+finding). An example of a likely mislabel: ``primary mitochondrial diseases affect nearly 5\% of
+patients with ASD'' is labelled \textsc{Not\_Substantiate}, while the evidence states ``the
+prevalence of MD in \ldots ASD was 5.0\%''.
+
+\begin{table}[t]
+\centering\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{>{\raggedright}p{1.35cm}>{\raggedright}p{2.45cm}>{\raggedright\arraybackslash}p{2.55cm}}
+\toprule
+Verdict & Citing claim & Evidence in cited paper \\
+\midrule
+Model wrong (gold A, pred.\ NA) & ``35.6\% of participants were female'' & ``64.4\% were male'' \\
+Model wrong (gold NA, pred.\ A) & effect claimed for BRCA1/2 carriers & shown only for BRCA1 \\
+Debatable (gold A) & adds saliva, urine and a day-8 detail & evidence mentions neither \\
+Label wrong (gold not substant.) & ``affect nearly 5\% of patients with ASD'' & ``prevalence of MD in \ldots ASD was 5.0\%'' \\
+\bottomrule
+\end{tabular}
+\caption{Examples from the label audit of 30 confident errors (paraphrased where long). A: \AC, NA: \NA.}
+\label{tab:audit}
+\end{table}
+
+Table~\ref{tab:audit} gives examples. The audit was done by a single rater, an LLM (Claude) reading each citation against its evidence, on
+30 training-set errors. It is indicative, not a measurement of label noise. \textbf{H6 is
+tentatively supported}: three independent signals point the same way --- the evidence oracle changes
+nothing, eight unrelated interventions converge at 0.57, and about half of the audited confident
+errors are not clear model errors. \citet{sarol2024citation} likewise note inconsistency in the
+fine-grained annotation.
+
+%=====================================================================
+\section{Conclusion and Future Work}
+\label{sec:conclusion}
+
+\paragraph{Takeaways.}
+(1) \textbf{The classifier, not retrieval, was the bottleneck.} We gained 11 points of evidence
+recall and it changed nothing downstream; reframing the task as NLI and keeping the NLI head gave
++9.6 accuracy points, mostly by cutting false alarms on accurate citations in half.
+(2) \textbf{Past that, every idea hits the same ceiling.} Data, pretraining, input format and
+explicit rules all converge at CV macro-F1 0.57, and seed variance ($\pm$0.02) is as large as most
+claimed gains in this setting, so single-seed comparisons on this benchmark are unreliable.
+(3) \textbf{Subtle misrepresentation is still open.} \NA{} F1 is 0.39--0.44, no better than the
+paper's 0.43. Our tool is wrong about one time in three: it is a triage aid that points a person to
+the right passage, not a verdict.
+
+\paragraph{Next steps.}
+\begin{itemize}\itemsep0pt
+\item \textbf{Measure the label ceiling properly}: two human raters with biomedical background on a
+  \emph{random} sample of test citations, to estimate inter-annotator agreement and an upper bound on
+  achievable macro-F1.
+\item \textbf{Decompose the decision}: separate heads for relevance (is this the right paper?),
+  attribution (does the paper report this itself or cite others? which targets \textsc{Etiquette}),
+  and faithfulness (is the claim stated at the right strength?), trained with masked losses.
+\item \textbf{Combine with a large LLM carefully}: the \texttt{gpt-oss-20b} system catches more
+  misrepresentations while our model raises fewer false alarms; a combination chosen by
+  cross-validation on train (which needs LLM predictions on train) could get both.
+\item \textbf{Target oversimplification}: contrastive training pairs built from the paper's own
+  hedged sentences (``in mice'', ``in a subgroup'') rather than free LLM rewrites.
+\end{itemize}
+
+\paragraph{New questions.} How much of ``inaccurate citation'' is a property of the citation and
+how much of the annotator? Should a citation checker output a strength scale (fully supported,
+overstated, unsupported) instead of three classes? And does a model that rarely raises false alarms
+but misses half the errors help reviewers more than one that catches more errors but flags a third
+of correct citations? That last question needs a user study, not a benchmark.
+
+%=====================================================================
+\section{Response to Feedback}
+\label{sec:feedback}
+
+% TODO: replace this paragraph with the professor's and peers' remarks on the final presentation
+% and the midterm report, one item each, with what changed in response.
+\textcolor{red}{[Placeholder: professor and peer remarks to be inserted.]}
+
+Changes we made in response to feedback during the project:
+\begin{itemize}\itemsep0pt
+\item \textbf{Midterm: the classifier was the ceiling.} After the midterm, better retrieval had not
+  improved classification. We diagnosed why (\S\ref{sec:diag}) and replaced the classifier, which is
+  the main result of this report.
+\item \textbf{Be precise about the baseline.} The headline gain is measured against our reproduction
+  of the paper on the same citations, because significance tests need paired predictions; we also
+  state it against the published number (+9.0) everywhere it appears.
+\item \textbf{Report what users actually get.} We separate the 3-seed system from the released
+  single checkpoint, including its weaker \NA{} F1 (0.394).
+\item \textbf{Is the gain significant?} We report McNemar tests, paired and article-level bootstrap
+  intervals, and per-article wins, and state that the macro-F1 gain is not yet conclusive.
+\item \textbf{How reliable is the audit?} We state that it was one LLM rater on 30 training-set
+  errors and treat it as indicative only.
+\item \textbf{Why not just use an LLM?} We compare against open LLMs and a group member's
+  \texttt{gpt-oss-20b} system and report the trade-off honestly.
+\end{itemize}
+
+\section*{Limitations}
+The test set has only 20 articles, so effects smaller than a few points cannot be separated from
+noise. The label audit has one non-expert rater. All results are on one benchmark in one domain.
+The released model is wrong on about a third of citations, and a user who trusted its \AC{} verdicts
+would miss more than half of the real misrepresentations.
+
+\section*{Ethics Statement}
+A citation checker could be misused to label authors' work as misleading. We present the tool as a
+triage aid that always shows its evidence, document its error rates, and do not recommend using it to
+judge individuals. The dataset contains published scientific text only.
+
+\bibliography{references}
+
+\appendix
+\onecolumn
+\section{Reproduction Notes}
+\label{app:repro}
+\begin{itemize}\itemsep0pt
+\item \textbf{Prediction script.} The authors' MultiVerS prediction script needs a config file
+  missing from their repository and hardcodes a data path; we reimplemented the label path against
+  the released checkpoint (\texttt{scripts/predict\_multivers.py}), and verified that our fp16 (Colab)
+  and fp32 (local) paths predict identically on all 606 test citations.
+\item \textbf{Labels.} Three-way labels must be derived from the raw annotation files, not the claims
+  files (about 14\% of dev citations differ). We align all 606 / 316 / 2,141 records 1:1 to claim ids
+  through \texttt{doc\_id = reference $\times$ 1000 + paragraph}, then text keys, and confirm 480 of 487
+  checkable test rows through an independent evidence-span path.
+\item \textbf{Metric definitions.} Recall@$k$ must be pooled over evidence sentences and MRR averaged
+  over all 606 citations with rank truncated at 20; per-query averaging inflates Recall@20 from 0.529
+  to 0.600.
+\item \textbf{Released classifier input.} The authors' released classifier input is a top-5 setting
+  that gives test macro-F1 0.444, which matches no number in the paper; re-running their pipeline at
+  top 20 reproduces the published results.
+\item \textbf{Compute.} Retrieval and reproduction on a 16\,GB Apple M4; all classifier training on a
+  free Colab T4. Each classifier experiment has a notebook that clones the repository and runs end to
+  end.
+\end{itemize}
+
+\section{All Retrieval Settings (test)}
+\begin{center}\small
+\begin{tabular}{lccccccc}
+\toprule
+Setting & R@1 & R@5 & R@10 & R@20 & R@100 & MRR & AllGold@20 \\
+\midrule
+BM25 only & 0.080 & 0.220 & 0.319 & 0.444 & 0.818 & 0.257 & 0.290 \\
+BM25 top-60 + MonoT5 (paper) & 0.100 & 0.298 & 0.422 & 0.529 & 0.818 & 0.323 & 0.372 \\
+MonoT5, full pool & 0.098 & 0.300 & 0.428 & 0.541 & 0.865 & 0.322 & 0.368 \\
+BM25 top-60 + MonoT5 + context & 0.063 & 0.295 & 0.441 & 0.575 & 0.818 & 0.253 & 0.460 \\
+MonoT5, full pool + context & 0.052 & 0.271 & 0.422 & 0.598 & 0.923 & 0.226 & 0.460 \\
+BM25 + PubMedBERT cross-encoder (ours) & 0.119 & 0.385 & 0.523 & 0.638 & 0.818 & 0.365 & 0.493 \\
+\quad independent retrain (released) & 0.124 & 0.385 & 0.510 & 0.627 & -- & 0.379 & 0.493 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Neighbour context raises recall at depth but lowers top-1 precision, because a neighbour's window
+contains the gold sentence's text and often outranks it; for a classifier that reads 20 sentences
+that is the right trade. Citances that cite several papers at once retrieve worse (R@20 0.498 against
+0.564), and no query-side change fixed it: expanding the query with the citing paragraph lowered BM25
+Recall@20 from 0.498 to 0.405.
+
+\section{Cross-Validation Results for Every Classifier Variant}
+\begin{center}\small
+\begin{tabular}{lccccc}
+\toprule
+Variant (3-fold CV by article, 2,141 citations) & Accuracy & Macro-F1 & F1$_{\textsc{a}}$ & F1$_{\textsc{na}}$ & F1$_{\textsc{nei}}$ \\
+\midrule
+BiomedBERT, no context & 0.643 & 0.428 & 0.758 & 0.454 & 0.072 \\
+\textbf{NLI DeBERTa-v3-large (final recipe)} & 0.676 & \textbf{0.570} & 0.783 & 0.513 & 0.415 \\
+\quad + raw synthetic misrepresentations & 0.629 & 0.542 & 0.724 & 0.518 & 0.386 \\
+\quad + cleaned synthetic, full & 0.660 & 0.557 & 0.766 & 0.503 & 0.403 \\
+\quad + cleaned synthetic, half & 0.660 & 0.550 & 0.766 & 0.523 & 0.361 \\
+\quad + biomedical intermediate training & 0.674 & 0.562 & 0.780 & 0.501 & 0.405 \\
+\quad + biomedical + 1024 tokens & 0.689 & 0.570 & 0.791 & 0.522 & 0.396 \\
+\quad citation markers kept & 0.695 & 0.569 & 0.801 & 0.543 & 0.362 \\
+\quad + CV-tuned class biases & 0.687 & 0.574 & -- & -- & -- \\
+Stacker: NLI probabilities + rule checks & 0.704 & 0.544 & -- & 0.519 & 0.305 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Giving the BiomedBERT classifier the whole citing paragraph instead of the sentence made it worse
+(CV macro-F1 0.428 $\to$ 0.378). Training on the nine fine labels instead of three did not help (test
+macro-F1 0.487 against 0.489). Class-bias tuning on CV raised the final model's test macro-F1 from 0.575
+to 0.580 but lowered the biomedical model's from 0.580 to 0.570, so the release does not use it.
+
+\section{Release Selection (all seeds)}
+\begin{center}\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccc}
+\toprule
+Checkpoint & Dev M-F1 & Test acc. & Test M-F1 & F1$_{\textsc{na}}$ & McNemar $p$ vs.\ paper & $\Delta$ M-F1 [95\% CI] \\
+\midrule
+seed 0 & 0.586 & 0.680 & 0.549 & 0.415 & 0.0001 & +0.025 [$-$0.038, +0.086] \\
+\textbf{seed 1 (released)} & \textbf{0.616} & 0.662 & 0.546 & 0.394 & 0.002 & +0.021 [$-$0.038, +0.082] \\
+seed 2 & 0.615 & 0.690 & 0.582 & 0.450 & 0.00002 & +0.058 [$-$0.011, +0.123] \\
+model soup & 0.600 & 0.678 & 0.559 & 0.406 & 0.0001 & +0.035 [$-$0.028, +0.096] \\
+probability average & -- & 0.691 & 0.577 & 0.442 & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Example Outputs of the Tool}
+\label{app:examples}
+Three citations of Koeth et al.\ (2013, PMC3650111), checked end to end with the released models
+($\sim$40\,s on a laptop including fetching the paper):
+\begin{center}\small
+\begin{tabular}{p{5.4cm}p{2.4cm}p{6.6cm}}
+\toprule
+Citing sentence & Label (prob.) & Top evidence found \\
+\midrule
+Gut microbiota metabolism of dietary L-carnitine produces TMAO and accelerates atherosclerosis in mice. &
+\AC{} (0.998) & ``intestinal microbiota metabolism of dietary L-carnitine \ldots also produces TMAO and accelerates atherosclerosis'' \\
+Dietary L-carnitine supplementation protects against atherosclerosis in mice by lowering plasma TMAO. &
+\NA{} (0.999) & ``Chronic dietary L-carnitine supplementation in mice \ldots markedly enhanced synthesis of TMA/TMAO, and increased atherosclerosis'' \\
+Statin therapy reduces LDL cholesterol by roughly 30\% in patients with familial hypercholesterolemia. &
+\NEI{} (0.999) & Nothing relevant; best match is a general sentence about meat and cardiovascular risk \\
+\bottomrule
+\end{tabular}
+\end{center}
+These are deliberately clear cases; real misrepresentations are subtler, which is where most errors
+occur.
+
+\section{Label Audit Details}
+The 97 confident disagreements consist of \textsc{Not\_Substantiate} called \AC{} (28), \AC{} called
+\NA{} (17), \textsc{Etiquette} called \AC{} (12), \textsc{Oversimplify} called \AC{} (11),
+\textsc{Contradict} called \AC{} (7), \textsc{Misquote} called \AC{} (6), and other (16). Sampled
+citation ids and verdicts are listed in \texttt{results/label\_audit\_v1.md}. The rule-check firing
+rates by fine label are in \texttt{results/checks\_v1.md}.
+
+\section{Reproducibility}
+Every number in this report was measured in the repository; none is copied from the paper except the
+rows marked ``published''. Predictions, configs and logs for every run are in \texttt{results/}; the
+tool installs with \texttt{pip install "citeaudit[pdf] @ git+https://github.com/SapnilPatel/CiteAudit"};
+the models are \texttt{Sapnil/citeaudit-reranker} and \texttt{Sapnil/citeaudit-nli} on Hugging Face.
+
+\end{document}
