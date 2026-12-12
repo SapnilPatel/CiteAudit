@@ -21,3 +21,7 @@ annotations_extracted/
 # reproduction run outputs (rankings and predictions are regenerable; metrics are committed)
 repro/*.log
 results/classification/**/*.jsonl
+
+# Course deliverables, kept local only
+report/
+slides/Team_23_Final_Presentation_Citation_Checker.pptx

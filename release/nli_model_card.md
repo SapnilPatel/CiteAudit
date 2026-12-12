@@ -42,7 +42,7 @@ This checkpoint is +7.8 accuracy points over the reproduced paper system (McNema
 macro-F1 gain is not significant, and on NOT_ACCURATE it is below the paper. Across training seeds,
 test macro-F1 varies by about ±0.02; this seed tied the best on dev and was the weakest of the three
 on test. Details: [`results/release_v1.md`](https://github.com/SapnilPatel/CiteAudit/blob/main/results/release_v1.md)
-and the [final report](https://github.com/SapnilPatel/CiteAudit/blob/main/report/final_report.pdf).
+and, for the combination, [`results/classification/frontier/combine.json`](https://github.com/SapnilPatel/CiteAudit/blob/main/results/classification/frontier/combine.json).
 The test score of this exact checkpoint is also in `test_metrics.json`.
 
 ## Use
